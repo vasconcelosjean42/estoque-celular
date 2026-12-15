@@ -9,6 +9,15 @@
 // board da atualização nova ocupa o lugar do anterior, nunca empilha.
 export default [
   {
+    versao: "1.0.8",
+    data: "15/12/2026",
+    itens: [
+      "Quando o notebook do balcão estiver numa versão mais antiga que a do PC principal, a tela de espera agora mostra o andamento do download e, no fim, o botão \"Instalar e reiniciar\".",
+      "Se a atualização não baixar sozinha, aparece o botão \"Baixar pelo navegador\", que já abre o arquivo certo.",
+      "Se quem estiver atrasado for o PC principal, a tela avisa e diz onde clicar nele.",
+    ],
+  },
+  {
     versao: "1.0.7",
     data: "15/12/2026",
     itens: [
