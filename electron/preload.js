@@ -31,5 +31,6 @@ contextBridge.exposeInMainWorld("api", {
   appInfo: () => ipcRenderer.invoke("app-info"),
   checkUpdate: () => ipcRenderer.invoke("check-update"),
   installUpdate: () => ipcRenderer.invoke("install-update"),
+  baixarInstalador: (versao) => ipcRenderer.invoke("baixar-instalador", versao),
   onUpdateStatus: (cb) => ipcRenderer.on("update-status", (_e, d) => cb(d)),
 });
