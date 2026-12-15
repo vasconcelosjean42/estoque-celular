@@ -9,6 +9,16 @@
 // board da atualização nova ocupa o lugar do anterior, nunca empilha.
 export default [
   {
+    versao: "1.0.7",
+    data: "15/12/2026",
+    itens: [
+      "Na lista de vendas, a forma de pagamento virou um botão: clique nele para trocar a forma depois da venda (por exemplo, o cliente ia pagar em espécie e acabou pagando no Pix). Dá para marcar mais de uma forma e dizer quanto foi em cada uma.",
+      "Cada venda tem o botão \"Pago\" ao lado do Desfazer. Toda venda já nasce paga; clique para marcar como \"Não pago\" e a linha fica avermelhada.",
+      "O botão \"Só não pagos\", ao lado da busca, mostra só as vendas que ainda falta cobrar. Serve para cobrar todo mundo no fim do dia.",
+      "Na Config, a lista de clientes agora mostra 10 por página, com os botões Anterior e Próxima.",
+    ],
+  },
+  {
     versao: "1.0.6",
     data: "27/09/2026",
     itens: [

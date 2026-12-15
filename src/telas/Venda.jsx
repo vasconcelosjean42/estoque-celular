@@ -142,6 +142,8 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
   const [abertos, setAbertos] = useState(new Set()); // pedidos expandidos na lista
   const [desfeitosPorPedido, setDesfeitosPorPedido] = useState({}); // pedido_id → itens desfeitos
   const [desfazendo, setDesfazendo] = useState(null); // { id, qtd } — painel "Desfazer item" aberto
+  const [editandoForma, setEditandoForma] = useState(null); // { pid, sel: [forma], valores: { forma: "0,00" } }
+  const [soNaoPagos, setSoNaoPagos] = useState(false); // filtro: só os pedidos a cobrar
   const [[fSel, fDe, fAte], setFiltroData] = useState(() => ["hoje", ...calcAtalho("hoje")]);
 
   const carregar = () => {
@@ -429,6 +431,57 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
     carregar();
   };
 
+  // Pago / não pago é do pedido: marca todas as linhas dele.
+  const alternarPago = async (pid, pago) => {
+    await window.api.tx([["UPDATE vendas SET pago = ? WHERE pedido_id = ?", [pago ? 0 : 1, pid]]]);
+    carregar();
+  };
+
+  // Valor que entrou no dia da venda: o total de hoje + o que já foi desfeito
+  // (o desfeito volta ao dia da venda e sai no Pix do dia em que desfez). É
+  // esse valor que as formas têm que fechar, igual ao pedido dividido original.
+  const totalNaVenda = (pid, itens) =>
+    totalPedido(itens) + (desfeitosPorPedido[pid] || []).reduce((s, d) => s + d.valor, 0);
+
+  const abrirForma = (pid, itens) => {
+    const pagos = pagosPorPedido[pid];
+    setEditandoForma(pagos?.length
+      ? { pid, sel: pagos.map((p) => p.forma), valores: Object.fromEntries(pagos.map((p) => [p.forma, (p.valor / 100).toFixed(2).replace(".", ",")])) }
+      : { pid, sel: [itens[0].forma_pagamento], valores: {} });
+  };
+
+  // Troca a forma de um pedido já vendido (ex.: ia pagar em espécie e acabou no
+  // Pix). Uma forma só: fica em vendas.forma_pagamento, como na venda. Mais de
+  // uma: vira pedido dividido, com o valor de cada forma fechando o total.
+  // Os pagamentos ficam com a data da VENDA: o dinheiro continua no dia em que
+  // a venda caiu, igual acontece quando a forma é uma só.
+  const salvarForma = async (pid, itens) => {
+    const { sel, valores } = editandoForma;
+    if (!sel.length) return alert("Escolha pelo menos uma forma de pagamento.");
+    const comandos = [["DELETE FROM pagamentos WHERE pedido_id = ?", [pid]]];
+    if (sel.length === 1) {
+      comandos.push(["UPDATE vendas SET forma_pagamento = ? WHERE pedido_id = ?", [sel[0], pid]]);
+      comandos.push(["UPDATE desfeitos SET forma_venda = ? WHERE pedido_id = ?", [sel[0], pid]]);
+    } else {
+      const pagos = sel.map((forma) => ({ forma, valor: parseReais(valores[forma] || "") }));
+      if (pagos.some((p) => isNaN(p.valor) || p.valor <= 0))
+        return alert("Cada forma de pagamento precisa de um valor maior que zero.");
+      const soma = pagos.reduce((s, p) => s + p.valor, 0);
+      const total = totalNaVenda(pid, itens);
+      if (soma !== total)
+        return alert(`As formas de pagamento somam ${fmtReais(soma)}, mas o pedido é ${fmtReais(total)}.`);
+      pagos.forEach((p) => comandos.push([
+        "INSERT INTO pagamentos (pedido_id, forma, valor, criado_em) VALUES (?,?,?,?)",
+        [pid, p.forma, p.valor, itens[0].criado_em]]));
+      comandos.push(["UPDATE vendas SET forma_pagamento = 'dividido' WHERE pedido_id = ?", [pid]]);
+      // Dividido: o dinheiro do dia da venda está nos pagamentos, o desfeito devolve só o lucro.
+      comandos.push(["UPDATE desfeitos SET forma_venda = NULL WHERE pedido_id = ?", [pid]]);
+    }
+    await window.api.tx(comandos);
+    setEditandoForma(null);
+    carregar();
+  };
+
   // --- tela de fechamento do pedido -----------------------------------------
 
   if (fechando) {
@@ -614,7 +667,8 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
   // peças apareceria pela metade e o total da linha ficaria errado.
   const alvo = buscaVenda.trim().toLowerCase();
   const pedidos = agruparPedidos(vendasHoje).filter(([, itens]) =>
-    !alvo || itens.some((v) => `${v.cliente} ${v.nome} ${v.modelo} ${v.codigo || ""}`.toLowerCase().includes(alvo)));
+    (!soNaoPagos || !itens[0].pago) &&
+    (!alvo || itens.some((v) => `${v.cliente} ${v.nome} ${v.modelo} ${v.codigo || ""}`.toLowerCase().includes(alvo))));
 
   const alternar = (pid) => {
     const s = new Set(abertos);
@@ -680,6 +734,80 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
               A nota deste pedido já foi emitida e não muda: reimprimir sai com os itens e o valor da época.
             </div>
           )}
+        </td>
+      </tr>
+    );
+  };
+
+  // A forma é um botão: tem que parecer clicável. Um clique abre (ou fecha) o
+  // painel de troca de forma logo abaixo; não abre/fecha o pedido junto.
+  const celulaForma = (pid, itens) => {
+    const aberto = editandoForma?.pid === pid;
+    return (
+      <td style={{ padding: 8 }}>
+        <button title="Alterar a forma de pagamento"
+          onClick={(e) => { e.stopPropagation(); aberto ? setEditandoForma(null) : abrirForma(pid, itens); }}
+          style={{ ...btnMini, fontWeight: "normal", padding: "4px 10px", background: aberto ? "#e0f2fe" : "white",
+                   color: "#0369a1", border: "1px solid #7dd3fc", whiteSpace: "nowrap" }}>
+          {rotuloForma(itens[0].forma_pagamento, pagosPorPedido[pid])} ✎
+        </button>
+      </td>
+    );
+  };
+
+  // Fica à direita do Desfazer. Verde = pago (padrão), vermelho = falta cobrar.
+  // Só o botão é verde: a linha do pedido pago fica sem cor nenhuma.
+  const botaoPago = (pid, itens) => {
+    const pago = !!itens[0].pago;
+    return (
+      <button style={{ ...btnMini, marginLeft: 6, background: pago ? "#dcfce7" : "#dc2626", color: pago ? "#15803d" : "white" }}
+        title={pago ? "Clique para marcar como NÃO pago" : "Clique para marcar como pago"}
+        onClick={(e) => { e.stopPropagation(); alternarPago(pid, pago); }}>
+        {pago ? "Pago" : "Não pago"}
+      </button>
+    );
+  };
+
+  const painelForma = (pid, itens) => {
+    if (editandoForma?.pid !== pid) return null;
+    const { sel, valores } = editandoForma;
+    const total = totalNaVenda(pid, itens);
+    const falta = total - sel.reduce((s, f) => s + (parseReais(valores[f] || "") || 0), 0);
+    const alternarForma = (f) =>
+      setEditandoForma({ ...editandoForma, sel: sel.includes(f) ? sel.filter((x) => x !== f) : [...sel, f] });
+    return (
+      <tr id={`forma-${pid}`} style={{ background: "#f0f9ff", borderBottom: "1px solid #e2e8f0" }}>
+        <td />
+        <td colSpan={4} style={{ padding: 10 }}>
+          <div style={{ fontWeight: "bold", marginBottom: 8 }}>
+            Forma de pagamento <span style={{ fontWeight: "normal", color: "#64748b" }}>(pode marcar mais de uma)</span>
+          </div>
+          <div style={{ display: "flex", gap: 6, flexWrap: "wrap", marginBottom: 8 }}>
+            {Object.entries(FORMAS).map(([f, rotulo]) => (
+              <button key={f} onClick={() => alternarForma(f)}
+                style={{ ...btnMini, background: sel.includes(f) ? "#38bdf8" : "#e2e8f0", color: sel.includes(f) ? "#0f172a" : "#334155" }}>
+                {sel.includes(f) ? "✓ " : ""}{rotulo}
+              </button>
+            ))}
+          </div>
+          {sel.length > 1 && (
+            <div style={{ marginBottom: 8 }}>
+              {sel.map((f) => (
+                <div key={f} style={{ display: "flex", alignItems: "center", gap: 8, marginBottom: 6 }}>
+                  <span style={{ width: 140 }}>{FORMAS[f]}</span>
+                  <input style={{ ...inp, width: 110, padding: 6 }} placeholder="0,00" aria-label={`Valor em ${FORMAS[f]}`}
+                    value={valores[f] || ""} onChange={(e) => setEditandoForma({ ...editandoForma, valores: { ...valores, [f]: e.target.value } })} />
+                </div>
+              ))}
+              <strong style={{ color: falta === 0 ? "#16a34a" : "#dc2626" }}>
+                Pedido: {fmtReais(total)} — {falta === 0 ? "confere" : falta > 0 ? `falta ${fmtReais(falta)}` : `passou ${fmtReais(-falta)}`}
+              </strong>
+            </div>
+          )}
+          <div style={{ display: "flex", gap: 8 }}>
+            <button style={{ ...btnMini, background: "#22c55e", color: "white" }} onClick={() => salvarForma(pid, itens)}>Salvar</button>
+            <button style={{ ...btnMini, background: "#e2e8f0", color: "#334155" }} onClick={() => setEditandoForma(null)}>Cancelar</button>
+          </div>
         </td>
       </tr>
     );
@@ -831,6 +959,11 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
           <input value={buscaVenda} onChange={(e) => setBuscaVenda(e.target.value)}
             placeholder="🔍 Cliente ou produto…" aria-label="Buscar venda por cliente ou produto"
             style={{ ...inp, width: 220, padding: 8, fontSize: 15, fontWeight: "normal" }} />
+          {/* Fim do dia: a lista de quem ainda falta cobrar. */}
+          <button onClick={() => setSoNaoPagos(!soNaoPagos)}
+            style={{ ...btnMini, fontWeight: "bold", background: soNaoPagos ? "#dc2626" : "#e2e8f0", color: soNaoPagos ? "white" : "#334155" }}>
+            {soNaoPagos ? "✓ Só não pagos" : "Só não pagos"}
+          </button>
         </h3>
         <table style={{ width: "100%", borderCollapse: "collapse", fontSize: 15 }}>
           <tbody>
@@ -838,7 +971,9 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
               const total = totalPedido(itens);
               const desconto = descontoPedido(itens);
               const temTroca = itens.some((v) => (trocasPorVenda[v.id] || []).length > 0);
-              const fundo = flashId === pid ? "#86efac" : temTroca ? "#fffbeb" : undefined;
+              // Não pago: a linha inteira fica avermelhada, pra saltar aos olhos na lista.
+              const naoPago = !itens[0].pago;
+              const fundo = flashId === pid ? "#86efac" : naoPago ? "rgba(239, 68, 68, 0.12)" : temTroca ? "#fffbeb" : undefined;
               const botaoNota = notaOn && (
                 <button style={{ ...btnMini, background: "#e0f2fe", color: "#0369a1", marginRight: 6 }}
                   onClick={() => notaClick(pid, itens)}>
@@ -866,13 +1001,15 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
                         {desconto > 0 && tagDesconto(desconto)}
                       </td>
                       <td style={{ padding: 8, fontWeight: "bold" }}>{fmtReais(total)}</td>
-                      <td style={{ padding: 8 }}>{rotuloForma(v.forma_pagamento, pagosPorPedido[pid])}</td>
+                      {celulaForma(pid, itens)}
                       <td style={{ padding: 8, textAlign: "right", whiteSpace: "nowrap" }}>
                         {botaoNota}
                         {trocada ? <span style={{ color: "#b45309", fontSize: 14, fontWeight: "bold" }}>trocada ↓</span>
                           : <>{acoesTroca(v)}{podeDesfazerItem(v, itens, pid) && <span style={{ marginRight: 6 }}>{botaoDesfazerItem(v)}</span>}{botaoDesfazer}</>}
+                        {botaoPago(pid, itens)}
                       </td>
                     </tr>
+                    {painelForma(pid, itens)}
                     {painelDesfazer(v, itens, pid)}
                     {linhasTroca(v)}
                     {linhasDesfeitos(pid)}
@@ -893,13 +1030,15 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
                       {temDesfeito && tagDesfeito(desfeitosPorPedido[pid].length)}
                     </td>
                     <td style={{ padding: 8, fontWeight: "bold" }}>{fmtReais(total)}</td>
-                    <td style={{ padding: 8 }}>{rotuloForma(itens[0].forma_pagamento, pagosPorPedido[pid])}</td>
+                    {celulaForma(pid, itens)}
                     {/* os botões não podem abrir/fechar o pedido junto */}
                     <td onClick={(e) => e.stopPropagation()} style={{ padding: 8, textAlign: "right", whiteSpace: "nowrap" }}>
                       {botaoNota}
                       {temTroca ? <span style={{ color: "#b45309", fontSize: 14, fontWeight: "bold" }}>com troca</span> : botaoDesfazer}
+                      {botaoPago(pid, itens)}
                     </td>
                   </tr>
+                  {painelForma(pid, itens)}
                   {aberto && itens.map((v, i) => {
                     const trocada = (trocasPorVenda[v.id] || []).length > 0;
                     return (
@@ -925,7 +1064,8 @@ export default function Venda({ maoDeObraOn = true, dono = true, cfg = {}, usuar
             })}
             {pedidos.length === 0 && (
               <tr><td style={{ padding: 16, color: "#64748b" }}>
-                {alvo ? `Nenhuma venda com "${buscaVenda.trim()}" no período.` : "Nenhuma venda no período."}
+                {alvo ? `Nenhuma venda com "${buscaVenda.trim()}" no período.`
+                  : soNaoPagos ? "Nenhuma venda não paga no período." : "Nenhuma venda no período."}
               </td></tr>
             )}
           </tbody>

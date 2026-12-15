@@ -50,6 +50,27 @@ const POOL_DEMO = [
   7, 8, 9, 10, 11,                                  // compraram uma vez
 ];
 
+// Dezenas de clientes a mais, pra lista de clientes ter volume (e a paginação
+// da Config ter o que paginar). 12 + 50 = 62: a última página fica com 2, que é
+// o caso que mostra a tabela sem encolher. Nome i: primeiro i % 16, sobrenome
+// (i + ⌊i/16⌋) % 12 — mesmo primeiro nome cai em sobrenomes distintos até 64.
+const PRIMEIROS_DEMO = ["João", "Maria", "José", "Ana", "Pedro", "Francisca", "Lucas", "Antônia",
+  "Gabriel", "Luiza", "Rafael", "Larissa", "Daniel", "Beatriz", "Mateus", "Raquel"];
+const SOBRENOMES_DEMO = ["Silva", "Santos", "Oliveira", "Souza", "Pereira", "Costa",
+  "Rodrigues", "Almeida", "Nascimento", "Araújo", "Melo", "Barbosa"];
+const EXTRAS_DEMO = Array.from({ length: 50 }, (_, i) => [
+  `${PRIMEIROS_DEMO[i % 16]} ${SOBRENOMES_DEMO[(i + Math.floor(i / 16)) % 12]}`,
+  `(84) 9${String(8000 + ((i * 137) % 2000))}-${String(1000 + ((i * 389) % 9000))}`,
+]);
+
+// Hoje, em minutos desde a meia-noite: as dezenas de vendas do dia saem em
+// ordem de hora (as telas listam por id).
+const isoHojeMin = (min) => {
+  const dt = new Date();
+  dt.setHours(Math.floor(min / 60), min % 60, 0);
+  return `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(2, "0")}-${String(dt.getDate()).padStart(2, "0")} ${String(dt.getHours()).padStart(2, "0")}:${String(dt.getMinutes()).padStart(2, "0")}:00`;
+};
+
 const isoDataHora = (msAtras, hora) => {
   const dt = new Date(Date.now() - msAtras);
   dt.setHours(hora, Math.floor(Math.random() * 60), 0);
@@ -278,12 +299,13 @@ export default function Config({ aoMudar }) {
       ids.pecas.push(r.lastInsertRowid);
     });
 
-    const clientes = NOMES_DEMO.map(([nome, contato]) => ({ nome, contato }));
+    const clientes = [...NOMES_DEMO, ...EXTRAS_DEMO].map(([nome, contato]) => ({ nome, contato }));
     const [{ n: baseCli }] = await window.api.query(
       "SELECT COALESCE(MAX(CAST(substr(codigo,2) AS INTEGER)),0)+1 AS n FROM clientes WHERE codigo GLOB 'C[0-9]*'");
     (await window.api.tx(clientes.map((c, i) => [
       "INSERT INTO clientes (codigo, nome, contato, criado_em) VALUES (?,?,?,?)",
-      [`C${String(baseCli + i).padStart(3, "0")}`, c.nome, c.contato, isoDataHora((115 - i * 8) * 86400000, 10)],
+      [`C${String(baseCli + i).padStart(3, "0")}`, c.nome, c.contato,
+       isoDataHora((i < NOMES_DEMO.length ? 115 - i * 8 : 1 + rnd(110)) * 86400000, 10)],
     ]))).forEach((r, i) => {
       clientes[i].id = r.lastInsertRowid;
       ids.clientes.push(r.lastInsertRowid);
@@ -299,11 +321,14 @@ export default function Config({ aoMudar }) {
     const cmdVendas = [], linhas = [], cmdPagamentos = [], cmdNotas = [];
 
     for (let d = 120; d >= 0; d--) {
-      const doDia = 1 + rnd(5);
+      // Hoje é um dia cheio (dezenas de vendas): é a tela de Venda que o cliente
+      // olha primeiro, e o filtro "Só não pagos" precisa ter o que mostrar.
+      const doDia = d === 0 ? 25 + rnd(16) : 1 + rnd(5);
       for (let i = 0; i < doDia; i++) {
         // Hora crescente dentro do dia: as telas listam por id, então venda das
         // 16h gravada antes da de 13h apareceria fora de ordem no mesmo dia.
-        const quando = isoDataHora(d * 86400000, 9 + i * 2);
+        const quando = d === 0 ? isoHojeMin(480 + Math.floor((i * 660) / doDia)) : isoDataHora(d * 86400000, 9 + i * 2);
+        const pago = d === 0 && Math.random() < 0.15 ? 0 : 1; // alguns do dia ainda por cobrar
         // Carrinho: a maioria leva uma peça só, mas tem quem leve 2 ou 3.
         const itens = [];
         const alvo = Math.random() < 0.62 ? 1 : Math.random() < 0.75 ? 2 : 3;
@@ -313,7 +338,10 @@ export default function Config({ aoMudar }) {
             itens.push({ p, qtd: p.venda < 3000 && Math.random() < 0.4 ? 1 + rnd(2) : 1 }); // acessório sai em par
           }
         }
-        const cli = Math.random() < 0.7 ? clientes[um(POOL_DEMO)] : null; // resto é balcão, sem cadastro
+        // Resto é balcão, sem cadastro. Os clientes extras compram de vez em quando.
+        const cli = Math.random() < 0.7
+          ? clientes[Math.random() < 0.6 ? um(POOL_DEMO) : NOMES_DEMO.length + rnd(EXTRAS_DEMO.length)]
+          : null;
         const mao = Math.random() < 0.35 ? um([3000, 5000, 8000]) : 0;
         const bruto = itens.reduce((s, i) => s + i.p.venda * i.qtd, 0) + mao;
         // Desconto em valor redondo, como o dono daria na mão.
@@ -324,12 +352,12 @@ export default function Config({ aoMudar }) {
           linhas.push({ pedidoId, peca: it.p, preco: it.p.venda, dias: d, quando, cli });
           cmdVendas.push([
             `INSERT INTO vendas (peca_id, quantidade, preco_venda, preco_compra, mao_de_obra, forma_pagamento,
-                                 cliente, cliente_id, usuario_id, pedido_id, desconto, desconto_por, criado_em)
-             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+                                 cliente, cliente_id, usuario_id, pedido_id, desconto, desconto_por, criado_em, pago)
+             VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
             // Mão de obra e desconto são do pedido: só a primeira linha os carrega.
             [it.p.id, it.qtd, it.p.venda, it.p.compra, i === 0 ? mao : 0, dividido ? "dividido" : um(formas),
              cli?.nome ?? "", cli?.id ?? null, dono?.id ?? null, pedidoId,
-             i === 0 ? desconto : 0, i === 0 && desconto ? dono?.id ?? null : null, quando],
+             i === 0 ? desconto : 0, i === 0 && desconto ? dono?.id ?? null : null, quando, pago],
           ]);
         });
         if (dividido) {
@@ -728,7 +756,7 @@ export default function Config({ aoMudar }) {
         <div style={{ fontSize: 14, color: "#64748b", marginBottom: 10 }}>
           Clique no nome pra ver o que o cliente já comprou.
         </div>
-        <Clientes dono />
+        <Clientes dono porPagina={10} />
       </div>
 
       <div style={bloco}>

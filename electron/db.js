@@ -205,6 +205,10 @@ for (const sql of [
   // desfazer). NULL = entrada/produto que não veio de planilha.
   "ALTER TABLE entradas ADD COLUMN importacao_id INTEGER",
   "ALTER TABLE pecas ADD COLUMN importacao_id INTEGER",
+  // Pedido vendido e ainda não cobrado (o cliente paga no fim do dia). É do
+  // pedido, gravado em todas as linhas dele, igual forma_pagamento. Default 1:
+  // todo o histórico e toda venda nova nascem pagos.
+  "ALTER TABLE vendas ADD COLUMN pago INTEGER NOT NULL DEFAULT 1",
 ]) {
   try {
     db.exec(sql);

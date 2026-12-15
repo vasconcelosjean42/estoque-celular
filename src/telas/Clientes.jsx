@@ -68,8 +68,12 @@ export const tagDias = (dias) => {
   );
 };
 
-export default function Clientes({ dono = true }) {
+// porPagina: na Config a lista vive no meio de outros blocos e, com muitos
+// clientes, empurrava o resto da tela pra longe — lá ela vem de 10 em 10. Na
+// aba Clientes continua inteira (é a lista de ligações do dia).
+export default function Clientes({ dono = true, porPagina = 0 }) {
   const [clientes, setClientes] = useState([]);
+  const [pagina, setPagina] = useState(0);
   const [busca, setBusca] = useState("");
   const [ordem, setOrdem] = useState(["nome", 1]); // [coluna, 1 crescente | -1 decrescente]
   const [detalhe, setDetalhe] = useState(null); // { cliente, itens }
@@ -204,6 +208,12 @@ export default function Clientes({ dono = true }) {
       return (typeof x === "number" ? x - y : String(x).localeCompare(String(y), "pt-BR")) * dir;
     });
 
+  // Busca, ordem ou período mudam o tamanho da lista: a página volta pro
+  // limite em vez de cair numa página vazia.
+  const paginas = porPagina ? Math.max(1, Math.ceil(visiveis.length / porPagina)) : 1;
+  const pag = Math.min(pagina, paginas - 1);
+  const naPagina = porPagina ? visiveis.slice(pag * porPagina, (pag + 1) * porPagina) : visiveis;
+
   const pedidosDoDia = agruparPedidos(doDia);
   // Somam o que está na tela, então acompanham a busca junto com o período:
   // procurar "Silva" responde quanto os Silva compraram no mês.
@@ -216,7 +226,7 @@ export default function Clientes({ dono = true }) {
     <div>
       <div style={{ display: "flex", gap: 8, alignItems: "center", marginBottom: 10 }}>
         <input style={{ ...inp, flex: 1 }} placeholder="Buscar cliente por código ou nome…"
-          value={busca} onChange={(e) => setBusca(e.target.value)} />
+          value={busca} onChange={(e) => { setBusca(e.target.value); setPagina(0); }} />
         <span style={{ color: "#64748b", fontSize: 14, whiteSpace: "nowrap" }}>
           {visiveis.length} cliente{visiveis.length === 1 ? "" : "s"}
         </span>
@@ -259,7 +269,7 @@ export default function Clientes({ dono = true }) {
           </tr>
         </thead>
         <tbody>
-          {visiveis.map((c) => (
+          {naPagina.map((c) => (
             editando?.id === c.id ? (
               <tr key={c.id} style={{ borderBottom: "1px solid #e2e8f0", background: "#f8fafc" }}>
                 <td style={{ padding: 6 }}>
@@ -314,6 +324,16 @@ export default function Clientes({ dono = true }) {
               </tr>
             )
           ))}
+          {/* Última página mais curta: completa com linhas invisíveis da mesma
+              altura (o botão escondido dá a altura de uma linha com Editar), pra
+              tabela não encolher e o Próxima não fugir de baixo do mouse. */}
+          {paginas > 1 && Array.from({ length: porPagina - naPagina.length }, (_, i) => (
+            <tr key={`vazio${i}`} aria-hidden="true" style={{ visibility: "hidden", borderBottom: "1px solid transparent" }}>
+              <td style={{ padding: 8 }} colSpan={colunas.length + (dono ? 1 : 0)}>
+                <button tabIndex={-1} style={btn}>.</button>
+              </td>
+            </tr>
+          ))}
           {visiveis.length === 0 && (
             <tr><td colSpan={colunas.length + (dono ? 1 : 0)} style={{ padding: 16, color: "#64748b" }}>
               Nenhum cliente {filtro ? "encontrado" : "cadastrado"}. O cadastro nasce sozinho quando você põe o nome numa venda.
@@ -322,6 +342,18 @@ export default function Clientes({ dono = true }) {
         </tbody>
       </table>
       </div>
+      {paginas > 1 && (
+        <div style={{ display: "flex", gap: 10, alignItems: "center", justifyContent: "center", marginTop: 10, fontSize: 15 }}>
+          <button style={{ ...btn, background: "#e2e8f0", opacity: pag === 0 ? 0.4 : 1 }} disabled={pag === 0}
+            onClick={() => setPagina(pag - 1)}>‹ Anterior</button>
+          <span style={{ color: "#475569" }}>
+            Página <strong>{pag + 1}</strong> de {paginas}
+            <span style={{ color: "#94a3b8" }}> ({pag * porPagina + 1}–{Math.min((pag + 1) * porPagina, visiveis.length)} de {visiveis.length})</span>
+          </span>
+          <button style={{ ...btn, background: "#e2e8f0", opacity: pag === paginas - 1 ? 0.4 : 1 }} disabled={pag === paginas - 1}
+            onClick={() => setPagina(pag + 1)}>Próxima ›</button>
+        </div>
+      )}
 
       <h4 style={{ margin: "20px 0 8px" }}>Compras de hoje</h4>
       <div style={{ overflowX: "auto" }}>

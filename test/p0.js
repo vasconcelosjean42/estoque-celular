@@ -2550,6 +2550,11 @@ const path = require("path");
       // fictícios — trocas.venda_id, trocas.nova_peca_id e notas.venda_id.
       const demo = JSON.parse((await um("SELECT valor FROM config WHERE chave = 'demo_ids'")).valor);
       assert(demo.pecas.length === 40, "a demo deveria ter criado 40 produtos");
+      assert.strictEqual(demo.clientes.length, 62, "62 clientes: a lista da Config fecha com 2 na última página");
+      const hojeDemo = await um(`SELECT COUNT(DISTINCT pedido_id) AS n FROM vendas
+        WHERE id IN (SELECT value FROM json_each(?)) AND date(criado_em) = date('now','localtime')`,
+        [JSON.stringify(demo.vendas)]);
+      assert(hojeDemo.n >= 25, `a demo deveria ter dezenas de vendas hoje (teve ${hojeDemo.n})`);
       await sql(
         "INSERT INTO trocas (modelo, defeito, valor_compra, peca_id, venda_id, nova_peca_id) VALUES ('Real sobre demo','defeito',1000,?,?,?)",
         [demo.pecas[0], demo.vendas[0], demo.pecas[1]]
@@ -2693,7 +2698,7 @@ const path = require("path");
     const desfazerItem29 = async (pid, vid, n) => {
       const noItem = win.locator(`#item-${vid} button:text-is("Desfazer item")`);
       const noPedido = win.locator(`#pedido-${pid} button:text-is("Desfazer item")`);
-      if (!(await noItem.count()) && !(await noPedido.count())) await win.click(`#pedido-${pid}`); // expande
+      if (!(await noItem.count()) && !(await noPedido.count())) await win.click(`#pedido-${pid} td:nth-child(2)`); // expande (na descrição: o meio da linha é o botão da forma)
       await ((await noItem.count()) ? noItem : noPedido).click();
       const painel = win.locator(`#desfazer-${vid}`);
       if (n !== undefined) await painel.locator('input[aria-label="Quantas desfazer"]').fill(String(n));
@@ -2853,7 +2858,7 @@ const path = require("path");
         [va.id, va.peca_id])).lastInsertRowid;
       try {
         await recarregar("Venda");
-        await win.click(`#pedido-${pid}`);
+        await win.click(`#pedido-${pid} td:nth-child(2)`);
         assert.strictEqual(await win.locator(`#item-${va.id} button:text-is("Desfazer item")`).count(), 0,
           "o dinheiro do item trocado já passou pelo caixa por outro caminho");
         assert(await win.locator(`#item-${vb.id} button:text-is("Desfazer item")`).count(), "o outro item continua livre");
@@ -2934,6 +2939,165 @@ const path = require("path");
         "nem as formas de pagamento do pedido antigo");
       await recarregar("Venda");
       assert(await win.locator(`#pedido-${novo} button:text-is("Desfazer")`).count(), "o Desfazer do pedido novo aparece");
+    });
+
+    console.log("\nForma de pagamento depois da venda, e pago / não pago");
+
+    // Pela tela, como o operador: clica no botão da forma, marca/desmarca as
+    // formas e preenche o valor de cada (só aparece com mais de uma). Devolve
+    // o texto do painel antes de salvar.
+    const trocarForma = async (pid, marcar, valores = {}) => {
+      await win.click(`#pedido-${pid} button[title="Alterar a forma de pagamento"]`);
+      const painel = win.locator(`#forma-${pid}`);
+      for (const rotulo of marcar) await painel.locator(`button:has-text("${rotulo}")`).click();
+      for (const [rotulo, valor] of Object.entries(valores))
+        await painel.locator(`input[aria-label="Valor em ${rotulo}"]`).fill(valor);
+      // fmtReais separa "R$" do valor com NBSP: normaliza pro includes.
+      const texto = (await painel.innerText()).replace(/ /g, " ");
+      await painel.locator('button:text-is("Salvar")').click();
+      await win.waitForTimeout(400);
+      return texto;
+    };
+
+    await caso("174. trocar a forma depois da venda: o dinheiro muda de forma no mesmo dia", async () => {
+      const id = await novaPeca("F174", 5, 4000, 10000);
+      const especie = await caixaHoje("especie");
+      const pix = await caixaHoje("pix");
+      await vender("F174"); // espécie, o padrão
+      const [v] = await vendasDe(id);
+      assert.strictEqual(await caixaHoje("especie"), especie + 10000);
+      await trocarForma(v.pedido_id, ["Espécie", "Pix"]); // desmarca espécie, marca Pix
+      assert.strictEqual((await vendasDe(id))[0].forma_pagamento, "pix");
+      assert.strictEqual(await caixaHoje("especie"), especie, "sai da espécie");
+      assert.strictEqual(await caixaHoje("pix"), pix + 10000, "e entra no Pix");
+      assert(await win.locator(`#pedido-${v.pedido_id} button:has-text("Pix ✎")`).count(), "a lista mostra a forma nova");
+    });
+
+    await caso("175. duas formas depois da venda: vira dividido, com a data da venda", async () => {
+      const id = await novaPeca("F175", 5, 4000, 10000);
+      await vender("F175");
+      const [v] = await vendasDe(id);
+      const antes = await dia29(await hoje29());
+      const especie = await caixaHoje("especie");
+      const debito = await caixaHoje("debito");
+      const texto = await trocarForma(v.pedido_id, ["Débito"], { "Espécie": "40,00", "Débito": "60,00" });
+      assert(texto.includes("confere"), `com as partes fechando o total, avisa que confere:\n${texto}`);
+      assert.strictEqual((await vendasDe(id))[0].forma_pagamento, "dividido");
+      const pagos = await sql("SELECT * FROM pagamentos WHERE pedido_id = ? ORDER BY id", [v.pedido_id]);
+      assert.deepStrictEqual(pagos.map((p) => [p.forma, p.valor]), [["especie", 4000], ["debito", 6000]]);
+      assert(pagos.every((p) => p.criado_em === v.criado_em), "o dinheiro continua no dia da venda");
+      assert.deepStrictEqual(await dia29(await hoje29()), antes, "o dia não muda no total nem no lucro: nada contado duas vezes");
+      assert.strictEqual(await caixaHoje("especie"), especie - 6000);
+      assert.strictEqual(await caixaHoje("debito"), debito + 6000);
+      assert(await win.locator(`#pedido-${v.pedido_id} button:has-text("Espécie + Débito")`).count());
+    });
+
+    await caso("176. formas que não fecham o total são recusadas; voltar pra uma forma só apaga a divisão", async () => {
+      const id = await novaPeca("F176", 5, 4000, 10000);
+      await vender("F176");
+      const [v] = await vendasDe(id);
+      const texto = await trocarForma(v.pedido_id, ["Pix"], { "Espécie": "30,00", "Pix": "30,00" });
+      assert(texto.includes("falta R$ 40,00"), `mostra quanto falta:\n${texto}`);
+      assert.strictEqual((await vendasDe(id))[0].forma_pagamento, "especie", "nada pode ter sido gravado");
+      assert.strictEqual((await sql("SELECT 1 FROM pagamentos WHERE pedido_id = ?", [v.pedido_id])).length, 0);
+      await win.click(`#forma-${v.pedido_id} button:text-is("Cancelar")`);
+
+      await trocarForma(v.pedido_id, ["Pix"], { "Espécie": "30,00", "Pix": "70,00" });
+      assert.strictEqual((await vendasDe(id))[0].forma_pagamento, "dividido");
+      await trocarForma(v.pedido_id, ["Espécie"]); // sobra só o Pix
+      assert.strictEqual((await vendasDe(id))[0].forma_pagamento, "pix");
+      assert.strictEqual((await sql("SELECT 1 FROM pagamentos WHERE pedido_id = ?", [v.pedido_id])).length, 0,
+        "a divisão antiga não pode ficar contando no caixa");
+    });
+
+    await caso("177. pedido com item desfeito: as formas fecham o valor da venda e o dia não muda", async () => {
+      await novaPeca("F177A", 5, 4000, 10000);
+      await novaPeca("F177B", 5, 2000, 5000);
+      const pid = await pedido29([["F177A", 1], ["F177B", 1]]); // espécie, R$ 150
+      await desfazerItem29(pid, (await linhaDe(pid, "F177B")).id); // R$ 50 voltam no Pix
+      const antes = await dia29(await hoje29());
+      const especie = await caixaHoje("especie");
+      const pix = await caixaHoje("pix");
+      const texto = await trocarForma(pid, ["Pix"], { "Espécie": "50,00", "Pix": "100,00" });
+      assert(texto.includes("150,00"), `o pedido vale o que entrou na venda (R$ 150), não o que sobrou:\n${texto}`);
+      const pagos = await sql("SELECT forma, valor FROM pagamentos WHERE pedido_id = ? ORDER BY id", [pid]);
+      assert.deepStrictEqual(pagos.map((p) => [p.forma, p.valor]), [["especie", 5000], ["pix", 10000]]);
+      assert.strictEqual((await um("SELECT forma_venda FROM desfeitos WHERE pedido_id = ?", [pid])).forma_venda, null,
+        "dividido: o dinheiro da venda está nos pagamentos, o desfeito não devolve de novo");
+      assert.deepStrictEqual(await dia29(await hoje29()), antes, "total e lucro do dia ficam iguais");
+      assert.strictEqual(await caixaHoje("especie"), especie - 10000, "espécie: de 150 pra 50");
+      assert.strictEqual(await caixaHoje("pix"), pix + 10000, "Pix: +100 (a devolução de 50 continua saindo)");
+    });
+
+    await caso("178. não pago: a linha fica vermelha, o filtro mostra só ele, e volta a pago", async () => {
+      const a = await novaPeca("F178A", 5, 4000, 10000);
+      await novaPeca("F178B", 5, 2000, 5000);
+      await novaPeca("F178C", 5, 2000, 5000);
+      const pid = await pedido29([["F178A", 1], ["F178B", 1]]);
+      await vender("F178C");
+      assert((await itensDe(pid)).every((v) => v.pago === 1), "venda nova nasce paga");
+      assert.strictEqual((await vendasDe(a))[0].pago, 1);
+
+      await win.click(`#pedido-${pid} button:text-is("Pago")`);
+      await win.waitForTimeout(1000); // a cor do fundo tem transição de .8s
+      assert((await itensDe(pid)).every((v) => v.pago === 0), "não pago marca o pedido inteiro");
+      const fundo = await win.locator(`#pedido-${pid}`).evaluate((el) => getComputedStyle(el).backgroundColor);
+      assert.strictEqual(fundo, "rgba(239, 68, 68, 0.12)", "a linha do não pago fica avermelhada");
+      assert(await win.locator(`#pedido-${pid} button:text-is("Não pago")`).count());
+
+      await win.click('button:has-text("Só não pagos")');
+      assert(await win.locator(`#pedido-${pid}`).count(), "o não pago aparece no filtro");
+      assert.strictEqual(await win.locator('tr:has-text("1x F178C")').count(), 0, "o pago some do filtro");
+
+      await win.click(`#pedido-${pid} button:text-is("Não pago")`);
+      await win.waitForSelector(`#pedido-${pid}`, { state: "detached", timeout: 8000 }); // pagou: sai da lista de cobrar
+      assert((await itensDe(pid)).every((v) => v.pago === 1));
+      await win.click('button:has-text("Só não pagos")'); // desliga o filtro
+      await win.waitForTimeout(1000);
+      const fundoPago = await win.locator(`#pedido-${pid}`).evaluate((el) => getComputedStyle(el).backgroundColor);
+      assert(!fundoPago.startsWith("rgba(239, 68, 68"), `pago não fica vermelho (veio ${fundoPago})`);
+    });
+
+    await caso("179. botão da forma no pedido de vários itens abre o painel sem abrir o pedido", async () => {
+      await novaPeca("F179A", 5, 4000, 10000);
+      await novaPeca("F179B", 5, 2000, 5000);
+      const pid = await pedido29([["F179A", 1], ["F179B", 1]]);
+      const [va] = await itensDe(pid);
+      await win.click(`#pedido-${pid} button[title="Alterar a forma de pagamento"]`);
+      assert(await win.locator(`#forma-${pid}`).count(), "o painel da forma abre");
+      assert.strictEqual(await win.locator(`#item-${va.id}`).count(), 0, "o pedido não expande junto");
+      await win.click(`#pedido-${pid} button[title="Alterar a forma de pagamento"]`);
+      assert.strictEqual(await win.locator(`#forma-${pid}`).count(), 0, "o segundo clique fecha o painel");
+      await win.click(`#pedido-${pid} td:nth-child(2)`); // clicar na linha continua expandindo
+      assert(await win.locator(`#item-${va.id}`).count(), "clicar na linha ainda abre o pedido");
+    });
+
+    console.log("\nClientes na Config");
+
+    await caso("180. clientes da Config de 10 em 10, a tabela não encolhe e a busca volta pra página 1", async () => {
+      for (let i = 1; i <= 23; i++)
+        await sql("INSERT INTO clientes (nome) VALUES (?)", [`Pag180 ${String(i).padStart(2, "0")}`]);
+      await aba("Venda");
+      await aba("Config");
+      const bloco = win.locator('div:has(> h3:text-is("Clientes"))');
+      await bloco.locator('input[placeholder="Buscar cliente por código ou nome…"]').fill("Pag180");
+      const nomes = () => bloco.locator('button[title="Ver histórico de compras"]').allInnerTexts();
+      const tabela = bloco.locator("table").first();
+      assert.strictEqual((await nomes()).length, 10, "a primeira página mostra 10");
+      assert(await bloco.locator("text=Página 1 de 3").count());
+      const altura = (await tabela.boundingBox()).height;
+
+      await bloco.locator('button:text("Próxima ›")').click();
+      assert.deepStrictEqual((await nomes())[0], "Pag180 11");
+      await bloco.locator('button:text("Próxima ›")').click();
+      assert.deepStrictEqual(await nomes(), ["Pag180 21", "Pag180 22", "Pag180 23"]);
+      assert(await bloco.locator('button:text("Próxima ›")').isDisabled(), "na última página não tem próxima");
+      assert.strictEqual(await bloco.locator('tr[aria-hidden="true"]').count(), 7, "completa com 7 linhas vazias");
+      const alturaUltima = (await tabela.boundingBox()).height;
+      assert(Math.abs(alturaUltima - altura) <= 2, `a tabela tem que ficar do mesmo tamanho (${altura} → ${alturaUltima})`);
+
+      await bloco.locator('input[placeholder="Buscar cliente por código ou nome…"]').fill("Pag18");
+      assert(await bloco.locator("text=Página 1 de 3").count(), "buscar de novo volta pra página 1");
     });
 
     console.log("\nUsuários e permissões");
