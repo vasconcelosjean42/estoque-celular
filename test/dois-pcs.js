@@ -166,4 +166,55 @@ const TOKEN = "TESTE123";
     await F?.app.close().catch(() => {});
     for (const d of [cedo, tarde]) fs.rmSync(d, { recursive: true, force: true });
   }
+
+  // 7. Versões diferentes (15/12): o balcão ficou preso na 1.0.6 com o principal
+  // na 1.0.7, sem ver o download nem ter onde clicar. Principal de mentira, que
+  // só recusa; o andamento vem pelo mesmo canal que o updater usa.
+  const PORTA3 = 5404;
+  let versaoPrincipal = "99.0.0";
+  const falso = require("http").createServer((req, res) => {
+    req.resume();
+    res.writeHead(409, { "content-type": "application/json" }).end(JSON.stringify({ versao: versaoPrincipal }));
+  });
+  await new Promise((r) => falso.listen(PORTA3, "127.0.0.1", r));
+  const velho = dir("velho", { modo: "cliente", url: `http://127.0.0.1:${PORTA3}`, token: TOKEN });
+  let G;
+  try {
+    G = await abrir(velho);
+    const ve = (t) => G.win.locator(`text=${t}`).first().waitFor({ timeout: 15000 });
+    const status = (d) => G.app.evaluate(({ BrowserWindow }, d) =>
+      BrowserWindow.getAllWindows()[0].webContents.send("update-status", d), d);
+    await ve("Este computador precisa atualizar");
+    // Fora do app instalado o updater responde erro: é o caso do antivírus.
+    await ve("Baixar pelo navegador");
+    assert.strictEqual(await G.win.locator("text=Não precisa fechar").count(), 0, "aqui esperar não resolve");
+    // O plano B tem que abrir a versão do PRINCIPAL, não "a última" — senão troca
+    // uma diferença de versão por outra. (Em teste só registra, não abre navegador.)
+    await G.win.click('button:text-is("Baixar pelo navegador")');
+    await G.win.waitForTimeout(500);
+    assert.match(fs.readFileSync(path.join(velho, "log.txt"), "utf-8"), /abrindo no navegador o instalador da 99\.0\.0/);
+    await status({ estado: "atual" }); // updater não achou a versão do principal: também oferece o plano B
+    await G.win.click('button:text-is("Tentar de novo")');
+    await ve("Detalhe técnico: Atualização só funciona no app instalado");
+    await status({ estado: "baixando", pct: 42 });
+    await ve("Baixando a atualização… 42%");
+    await G.win.waitForTimeout(4000); // a tela tenta o principal a cada 3s: não pode zerar o progresso
+    assert.strictEqual(await G.win.locator('[role="progressbar"]').getAttribute("aria-valuenow"), "42");
+    if (process.env.FOTO) await G.win.screenshot({ path: process.env.FOTO });
+    await status({ estado: "pronto", versao: "99.0.0" });
+    await G.win.locator('button:text-is("Instalar e reiniciar")').waitFor({ timeout: 5000 });
+    assert.strictEqual(await G.win.locator('button:has-text("Usar o banco deste computador")').count(), 0);
+    versaoPrincipal = "0.0.1"; // agora o atrasado é o principal: aqui não há o que baixar
+    await ve("Falta atualizar o PC principal");
+    assert.strictEqual(await G.win.locator('button:text-is("Instalar e reiniciar")').count(), 0);
+    assert.deepStrictEqual(G.erros, [], "nenhuma tela pode ter quebrado");
+    console.log("versão trocada OK — mostra o download, o botão de instalar e o plano B");
+  } catch (e) {
+    console.error("FALHA:", e.message);
+    process.exitCode = 1;
+  } finally {
+    await G?.app.close().catch(() => {});
+    falso.close();
+    fs.rmSync(velho, { recursive: true, force: true });
+  }
 })();

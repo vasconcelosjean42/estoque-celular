@@ -353,6 +353,15 @@ app.whenReady().then(() => {
 
   ipcMain.handle("app-info", () => ({ versao: app.getVersion(), empacotado: app.isPackaged }));
 
+  // Plano B do balcão travado por versão: o antivírus pode barrar o download do
+  // updater, mas pelo navegador a pessoa vê o progresso e o aviso de bloqueio.
+  ipcMain.handle("baixar-instalador", (_e, v) => {
+    if (!/^\d+\.\d+\.\d+$/.test(v)) return;
+    log("[updater] abrindo no navegador o instalador da", v);
+    if (!process.env.SMOKE)
+      return shell.openExternal(`https://github.com/vasconcelosjean42/estoque-celular/releases/download/v${v}/Estoque-Celular-Setup-${v}.exe`);
+  });
+
   // Auto-update via GitHub Releases: banco fica em userData, o update não toca nos dados.
   let autoUpdater;
   try { autoUpdater = require("electron-updater").autoUpdater; } catch (e) { log("[updater] indisponível:", e.message); }
