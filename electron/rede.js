@@ -131,6 +131,12 @@ function servir(banco, { porta = PORTA_PADRAO, token } = {}, minhaVersao = versa
   const balcoesVistos = new Set();
 
   const servidor = http.createServer((req, res) => {
+    // Cada balcão pergunta isto de minuto em minuto pra se atualizar junto. Sai
+    // antes de tudo: não conta como tráfego nem enche o log.
+    if (req.url === "/versao") {
+      res.on("error", () => {});
+      return res.writeHead(200, { "content-type": "application/json" }).end(JSON.stringify({ versao: minhaVersao }));
+    }
     const balcao = req.socket.remoteAddress;
     const t0 = Date.now();
     // O balcão sumir no meio de um pedido é rotina — wifi da loja oscilando, ou
@@ -290,7 +296,9 @@ async function requisitar(url, token, rota, corpo) {
   const resp = await r.json().catch(() => ({}));
   if (r.status === 401) throw new Error("O token deste PC não confere com o do PC principal. Confira em Config → Rede nos dois.");
   if (r.status === 409)
-    throw new Error(`Este PC está na versão ${versao} e o principal na ${resp.versao}. Aguarde a atualização terminar nos dois.`);
+    throw Object.assign(
+      new Error(`Este PC está na versão ${versao} e o principal na ${resp.versao}. Aguarde a atualização terminar nos dois.`),
+      { versaoPrincipal: resp.versao });
   if (!r.ok) throw new Error(resp.erro || `Erro ${r.status} no PC principal.`);
   return resp.r;
 }
@@ -399,6 +407,12 @@ async function sondar() {
   return { situacao, ips: meus };
 }
 
+// Em que versão o principal está; null se ele não responder. Calado de propósito:
+// principal desligado à noite seriam centenas de linhas de falha.
+const versaoDoPrincipal = () =>
+  fetch(`${cfg.url}/versao`, { headers: { "x-token": cfg.token }, signal: AbortSignal.timeout(3000) })
+    .then((r) => r.json()).then((r) => r.versao || null).catch(() => null);
+
 const testar = async (url, token) => {
   const t0 = Date.now();
   try {
@@ -411,4 +425,4 @@ const testar = async (url, token) => {
   }
 };
 
-module.exports = { ler, salvar, ips, servir, chamar, sondar, testar, requisitar, liberarFirewall, resumoPeriodico, PORTA_PADRAO };
+module.exports = { ler, salvar, ips, servir, chamar, sondar, versaoDoPrincipal, testar, requisitar, liberarFirewall, resumoPeriodico, PORTA_PADRAO };

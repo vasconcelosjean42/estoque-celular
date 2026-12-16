@@ -12,9 +12,9 @@ export default [
     versao: "1.0.8",
     data: "15/12/2026",
     itens: [
-      "Quando o notebook do balcão estiver numa versão mais antiga que a do PC principal, a tela de espera agora mostra o andamento do download e, no fim, o botão \"Instalar e reiniciar\".",
-      "Se a atualização não baixar sozinha, aparece o botão \"Baixar pelo navegador\", que já abre o arquivo certo.",
-      "Se quem estiver atrasado for o PC principal, a tela avisa e diz onde clicar nele.",
+      "Agora basta atualizar o PC principal. Os notebooks do balcão percebem, baixam a mesma versão, instalam e abrem de novo sozinhos, sem ninguém clicar em nada.",
+      "Enquanto atualiza, o notebook mostra o andamento na tela.",
+      "Se algum notebook não conseguir se atualizar sozinho, a tela mostra os botões para tentar de novo ou baixar pelo navegador.",
     ],
   },
   {

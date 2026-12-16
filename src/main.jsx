@@ -5,7 +5,12 @@ import App from "./App";
 // alert/confirm nativos travam o input da janela no Electron/Windows;
 // troca pelos diálogos do sistema (as telas continuam chamando alert/confirm).
 if (window.api?.alerta) {
-  window.alert = (msg) => window.api.alerta(msg);
+  window.alert = (msg) => {
+    // Versões diferentes têm tela própria (Atualizacao.jsx). O diálogo por cima
+    // dela trava o processo principal: na loja segurou o download por 4 minutos.
+    if (/Este PC está na versão \S+ e o principal na/.test(msg)) return;
+    window.api.alerta(msg);
+  };
   window.confirm = (msg) => window.api.confirmar(msg);
 }
 

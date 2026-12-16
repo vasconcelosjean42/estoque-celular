@@ -106,16 +106,21 @@ o cliente de verdade. Não publique o rascunho sem ele pedir.
 Confira que subiram os **três** arquivos: o `.exe`, o `.blockmap` e o
 `latest.yml`. Sem o `latest.yml` o updater não enxerga a versão.
 
-## 4. Avisar sobre os dois PCs
+## 4. Avisar sobre os outros PCs da loja
 
-Sempre que a loja tiver dois computadores, lembrar no fim:
+`rede.js` compara versão por **igualdade exata**: com versões diferentes o
+balcão não vende. Desde a 1.0.8 o balcão resolve isso sozinho
+(`electron/acompanhar.js`):
 
-- `rede.js:69` compara versão por **igualdade exata**. Com um PC na nova e o
-  outro na velha, o balcão trava com 409 até os dois baterem. Atualizar os dois
-  na sequência.
-- Nessa tela de erro aparece o botão **"Usar o banco deste computador"**. Ele
-  desconecta o balcão e faz ele gravar num banco separado — dois estoques
-  divergentes para reconciliar na mão. Em queda de conexão real é a saída certa;
-  em versão trocada é o pior movimento possível. Avisar quem vai atualizar.
+- **Atualizar só o PC principal** (Config → Verificar atualização → Instalar e
+  reiniciar). Cada balcão percebe em até 1 minuto, baixa a versão do principal,
+  instala e reabre sem clique. Precisa estar aberto e com internet.
+- O balcão não procura atualização por conta própria, e baixa do release
+  `v<versão do principal>`: **não apagar releases antigos** nem publicar sem os
+  três arquivos.
+- Balcão ainda na **1.0.7 ou anterior** não tem isso: baixa ao abrir e só instala
+  ao **fechar** no X. Na passagem para a 1.0.8, fechar e abrir cada um.
+- "Usar o banco deste computador" continua proibido em troca de versão: cria
+  dois estoques divergentes.
 - O instalador **não é assinado**: vai aparecer "O Windows protegeu o seu PC" →
   *Mais informações* → *Executar assim mesmo*.
