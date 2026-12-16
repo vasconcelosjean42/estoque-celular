@@ -590,6 +590,10 @@ export default function Config({ aoMudar }) {
           <div style={{ fontSize: 14, color: "#64748b" }}>
             Modo desenvolvimento — atualização automática só funciona no app instalado.
           </div>
+        ) : rede?.modo === "cliente" ? (
+          <div style={{ fontSize: 15, color: "#334155" }}>
+            Este computador se atualiza sozinho, junto com o PC principal.
+          </div>
         ) : (
           <>
             <div style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>

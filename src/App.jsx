@@ -7,6 +7,7 @@ import Trocas from "./telas/Trocas.jsx";
 import Login from "./telas/Login.jsx";
 import Fechamento from "./telas/Fechamento.jsx";
 import Clientes from "./telas/Clientes.jsx";
+import Atualizacao from "./telas/Atualizacao.jsx";
 
 const TELAS = ["Estoque", "Venda", "Dashboard", "Trocas", "Config"];
 // Colaborador fecha a gaveta no fim do expediente sem depender do administrador.
@@ -19,6 +20,7 @@ export default function App() {
   const [cfg, setCfg] = useState({});
   const [trocaDe, setTrocaDe] = useState(null); // venda levada da aba Venda pra Trocas
   const [usuario, setUsuario] = useState(null);
+  const [versao, setVersao] = useState(null); // balcão em versão diferente do principal
 
   const carregarCfg = () => lerConfig().then(setCfg);
 
@@ -29,13 +31,18 @@ export default function App() {
     carregarCfg().catch(semPrincipal);
     gerarCodigosFaltantes().catch(semPrincipal); // produtos cadastrados antes do passo 10
   };
-  useEffect(iniciar, []);
+  useEffect(() => {
+    // null = as versões bateram de novo: recomeça limpo, pelo login.
+    window.api.onVersao?.((v) => (v ? setVersao(v) : location.reload()));
+    iniciar();
+  }, []);
 
   const titulo = cfg.titulo || "Estoque Celular";
   useEffect(() => {
     document.title = titulo;
   }, [titulo]);
 
+  if (versao) return <Atualizacao {...versao} />;
   if (!usuario) return <Login aoEntrar={(u) => { setUsuario(u); setTela("Estoque"); }} aoConectar={iniciar} />;
   const dono = usuario.papel === "dono";
   const telas = dono ? TELAS : TELAS_COLABORADOR;

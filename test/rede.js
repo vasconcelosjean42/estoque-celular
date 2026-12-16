@@ -46,6 +46,10 @@ const rede = require("../electron/rede");
   await assert.rejects(() => rede.requisitar(url, cfg.token, "/db", { sql: "SELECT 1" }),
     /versão 1\.0\.1 e o principal na 1\.0\.0/, "versões diferentes têm que parar aqui");
 
+  // O balcão descobre a versão do principal mesmo estando em outra.
+  rede.salvar({ url });
+  assert.strictEqual(await rede.versaoDoPrincipal(), "1.0.0");
+
   // Erro do SQLite atravessa a rede com a mensagem original.
   rede.ler(app("1.0.0"));
   banco.executar = () => { throw new Error("no such column: fulano"); };

@@ -4,6 +4,7 @@ const fs = require("fs");
 const os = require("os");
 const planilha = require("./planilha");
 const rede = require("./rede");
+const acompanhar = require("./acompanhar");
 const { log, logger, caminho: caminhoLog } = require("./log");
 
 // Rede de segurança e, principalmente, rastro: o cliente só sabe dizer "fechou
@@ -203,10 +204,15 @@ app.whenReady().then(() => {
       rede.servir({ executar, transacao }, cfgRede, app.getVersion(), { ocioso: () => powerMonitor.getSystemIdleTime() });
   }
 
+  let acompanha; // só no terminal: ver electron/acompanhar.js
+  const chamar = (rota, corpo) => rede.chamar(rota, corpo).catch((e) => {
+    if (e.versaoPrincipal) acompanha?.principalEm(e.versaoPrincipal);
+    throw e;
+  });
   ipcMain.handle("db", (_e, sql, params = []) =>
-    terminal ? rede.chamar("/db", { sql, params }) : executar(sql, params));
+    terminal ? chamar("/db", { sql, params }) : executar(sql, params));
   ipcMain.handle("db-tx", (_e, comandos) =>
-    terminal ? rede.chamar("/db-tx", { comandos }) : transacao(comandos));
+    terminal ? chamar("/db-tx", { comandos }) : transacao(comandos));
 
   // Bloco "Rede" da Config.
   ipcMain.handle("rede-info", () => ({ ...rede.ler(app), ips: rede.ips(), porta_padrao: rede.PORTA_PADRAO }));
@@ -356,10 +362,9 @@ app.whenReady().then(() => {
   // Plano B do balcão travado por versão: o antivírus pode barrar o download do
   // updater, mas pelo navegador a pessoa vê o progresso e o aviso de bloqueio.
   ipcMain.handle("baixar-instalador", (_e, v) => {
-    if (!/^\d+\.\d+\.\d+$/.test(v)) return;
+    if (!acompanhar.VERSAO.test(v)) return;
     log("[updater] abrindo no navegador o instalador da", v);
-    if (!process.env.SMOKE)
-      return shell.openExternal(`https://github.com/vasconcelosjean42/estoque-celular/releases/download/v${v}/Estoque-Celular-Setup-${v}.exe`);
+    if (!process.env.SMOKE) return shell.openExternal(acompanhar.instalador(v));
   });
 
   // Auto-update via GitHub Releases: banco fica em userData, o update não toca nos dados.
@@ -370,8 +375,10 @@ app.whenReady().then(() => {
     // Sem isto o updater não registra nada: era ele quem baixava e instalava em
     // silêncio, e não havia como saber se tinha rodado naquele PC.
     autoUpdater.logger = logger;
-    const envia = (estado, extra = {}) =>
+    const envia = (estado, extra = {}) => {
       BrowserWindow.getAllWindows()[0]?.webContents.send("update-status", { estado, ...extra });
+      acompanha?.status({ estado, ...extra });
+    };
     autoUpdater.on("checking-for-update", () => envia("checando"));
     autoUpdater.on("update-available", (i) => envia("baixando", { versao: i.version }));
     autoUpdater.on("update-not-available", () => envia("atual"));
@@ -380,6 +387,7 @@ app.whenReady().then(() => {
     autoUpdater.on("error", (e) => envia("erro", { msg: e.message }));
 
     ipcMain.handle("check-update", async () => {
+      if (terminal) return acompanha.tentar();
       if (!app.isPackaged) return { erro: "Atualização só funciona no app instalado." };
       try { await autoUpdater.checkForUpdates(); return {}; }
       catch (e) { return { erro: e.message }; }
@@ -390,7 +398,23 @@ app.whenReady().then(() => {
       autoUpdater.quitAndInstall();
     });
 
-    if (app.isPackaged) autoUpdater.checkForUpdatesAndNotify().catch((e) => log("[updater] ERRO na checagem:", e.message));
+    if (app.isPackaged && !terminal) autoUpdater.checkForUpdatesAndNotify().catch((e) => log("[updater] ERRO na checagem:", e.message));
+  }
+
+  if (terminal) {
+    acompanha = acompanhar.criar({
+      updater: autoUpdater, versao: app.getVersion(), empacotado: app.isPackaged, log,
+      arquivo: path.join(app.getPath("userData"), "atualizacao.json"),
+      avisar: (d) => BrowserWindow.getAllWindows()[0]?.webContents.send("versao", d),
+    });
+    // De minuto em minuto; com as versões trocadas, a cada 3s, pra voltar logo.
+    // Na abertura quem descobre é a própria tela, ao pedir a lista de usuários.
+    let volta = 0;
+    setInterval(async () => {
+      if (++volta % 20 && !acompanha.trocada()) return;
+      const v = await rede.versaoDoPrincipal();
+      if (v) acompanha.principalEm(v);
+    }, 3000);
   }
 
   if (!terminal) {
