@@ -67,6 +67,29 @@ const path = require("path");
     await win.waitForSelector("text=+7x PecaSmoke", { state: "detached", timeout: 8000 });
     await win.waitForSelector('tr:has-text("PecaSmoke") td:has-text("10,00")', { timeout: 8000 }); // custo restaurado
 
+    // 2c. editar no fim da lista: ao salvar, ela fica onde estava e a linha pisca em verde
+    await win.evaluate(() => window.api.tx(Array.from({ length: 40 }, (_, i) => [
+      "INSERT INTO pecas (nome, modelo, codigo, quantidade, preco_compra, preco_venda) VALUES ('ZRolagem', ?, ?, 5, 100, 200)",
+      [`R${i + 10}`, `ZR${i + 100}`],
+    ])));
+    await aba("Venda");
+    await aba("Estoque");
+    const linhaRol = win.locator('table[aria-label="Produtos"] tr:has-text("R45")');
+    const rolagem = () => win.evaluate(() => document.querySelector('table[aria-label="Produtos"]').parentElement.scrollTop);
+    await linhaRol.evaluate((tr) => tr.scrollIntoView({ block: "center" }));
+    await win.waitForTimeout(150);
+    const antesRol = await rolagem();
+    assert(antesRol > 300, `a lista deveria estar rolada (${antesRol})`);
+    await linhaRol.locator("td:nth-child(2)").click();
+    await win.click('button:text-is("Salvar")');
+    await win.waitForFunction(() => [...document.querySelectorAll("tr[id^=peca-]")]
+      .some((tr) => tr.innerText.includes("R45") && getComputedStyle(tr).backgroundColor === "rgb(134, 239, 172)"), null, { timeout: 5000 });
+    assert.strictEqual(await rolagem(), antesRol, "salvar a edição não pode tirar a lista do lugar");
+    await win.waitForTimeout(1400);
+    assert.strictEqual(await linhaRol.evaluate((tr) => getComputedStyle(tr).backgroundColor), "rgba(0, 0, 0, 0)", "o verde deveria ter sumido");
+    assert.strictEqual(await rolagem(), antesRol, "a lista não pode andar depois que o verde some");
+    await win.evaluate(() => window.api.query("DELETE FROM pecas WHERE nome = 'ZRolagem'"));
+
     // 3. vende
     await aba("Venda");
     await win.click('tr:has-text("PecaSmoke") button:text-is("+ Adicionar")');

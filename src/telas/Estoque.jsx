@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useEffect, useLayoutEffect, useRef, useState } from "react";
 import FiltroData, { sufixoTitulo } from "./FiltroData.jsx";
 
 export const fmtReais = (centavos) =>
@@ -74,8 +74,23 @@ export default function Estoque({ dono = true }) {
   const [mostrarArquivados, setMostrarArquivados] = useState(false);
   const [tiposSel, setTiposSel] = useState([]); // tipos marcados; vazio = todos
 
+  // O formulário ocupa o lugar da lista, que some e perderia a rolagem: guarda a
+  // posição enquanto rola e devolve ao voltar, salvando ou cancelando.
+  const caixaLista = useRef(null);
+  const rolagem = useRef(0);
+  const naLista = !form && !entrada;
+  useLayoutEffect(() => {
+    if (naLista) caixaLista.current.scrollTop = rolagem.current;
+  }, [naLista]);
+
+  const destacar = (id, block, behavior) => {
+    setFlashId(id);
+    setTimeout(() => document.getElementById(`peca-${id}`)?.scrollIntoView({ block, behavior }), 50);
+    setTimeout(() => setFlashId((f) => (f === id ? null : f)), 700); // + 0,5s apagando = 1,2s
+  };
+
   const carregar = () => {
-    window.api.query("SELECT * FROM pecas ORDER BY nome, modelo").then(setPecas);
+    const pronto = window.api.query("SELECT * FROM pecas ORDER BY nome, modelo").then(setPecas);
     const conds = [];
     const params = [];
     if (fDe) { conds.push("date(e.criado_em) >= ?"); params.push(fDe); }
@@ -101,6 +116,7 @@ export default function Estoque({ dono = true }) {
       )
       .then(setImportacoes);
     if (aberta) abrirItens(aberta.id);
+    return pronto;
   };
 
   // Lista item a item da leva aberta: mesmo formato das entradas soltas, então
@@ -148,6 +164,10 @@ export default function Estoque({ dono = true }) {
         [...params, form.id]
       );
       setForm(null);
+      // "nearest": só rola se a peça mudou de lugar (nome novo) e saiu da tela.
+      await carregar();
+      destacar(form.id, "nearest", "instant");
+      return;
     } else {
       const comandos = [
         ["INSERT INTO pecas (nome, modelo, codigo, codigo_barras, quantidade, preco_compra, preco_venda, estoque_minimo) VALUES (?,?,?,?,?,?,?,?)", params],
@@ -184,9 +204,7 @@ export default function Estoque({ dono = true }) {
     setEntrada(null);
     carregar();
     // Destaca a linha da peça que recebeu a entrada e rola até ela.
-    setFlashId(entrada.peca.id);
-    setTimeout(() => document.getElementById(`peca-${entrada.peca.id}`)?.scrollIntoView({ block: "center", behavior: "smooth" }), 50);
-    setTimeout(() => setFlashId(null), 1600);
+    destacar(entrada.peca.id, "center", "smooth");
   };
 
   // ponytail: restaura o custo gravado na entrada; entradas antigas (sem
@@ -510,7 +528,8 @@ export default function Estoque({ dono = true }) {
       </div>
 
       {/* 60% produtos / 40% últimas entradas, cada um com rolagem própria */}
-      <div style={{ flex: "6 1 0", overflow: "auto", minHeight: 0 }}>
+      <div ref={caixaLista} onScroll={(e) => { rolagem.current = e.currentTarget.scrollTop; }}
+        style={{ flex: "6 1 0", overflow: "auto", minHeight: 0 }}>
       <table aria-label="Produtos" style={{ width: "100%", borderCollapse: "collapse", fontSize: 16 }}>
         <thead>
           <tr style={{ textAlign: "left", borderBottom: "2px solid #cbd5e1" }}>
@@ -547,7 +566,7 @@ export default function Estoque({ dono = true }) {
                 key={p.id}
                 id={`peca-${p.id}`}
                 onClick={dono ? () => setForm({ ...p, preco_compra: (p.preco_compra / 100).toFixed(2).replace(".", ","), preco_venda: (p.preco_venda / 100).toFixed(2).replace(".", ",") }) : undefined}
-                style={{ borderBottom: "1px solid #e2e8f0", cursor: dono ? "pointer" : "default", transition: "background .8s",
+                style={{ borderBottom: "1px solid #e2e8f0", cursor: dono ? "pointer" : "default", transition: flashId === p.id ? "none" : "background .5s",
                   color: p.arquivado ? "#94a3b8" : undefined, // arquivado fica apagado na lista
                   background: flashId === p.id ? "#86efac" : p.arquivado ? "#f8fafc" : baixo ? "#fef2f2" : undefined }}
               >
