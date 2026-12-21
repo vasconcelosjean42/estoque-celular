@@ -9,6 +9,14 @@
 // board da atualização nova ocupa o lugar do anterior, nunca empilha.
 export default [
   {
+    versao: "1.0.9",
+    data: "21/12/2026",
+    itens: [
+      "No Estoque, depois de editar um produto e salvar, a lista continua no mesmo lugar em que você estava, sem voltar para o começo. Dá para ir editando de baixo para cima sem perder onde parou.",
+      "O produto que acabou de ser salvo pisca em verde por um instante, para você ver qual foi.",
+    ],
+  },
+  {
     versao: "1.0.8",
     data: "15/12/2026",
     itens: [
